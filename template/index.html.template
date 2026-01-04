@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <title>Recipes</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <style>
+        body {
+            font-family: Arial, Helvetica, sans-serif;
+            background: #f5f6f8;
+            margin: 0;
+            padding: 20px;
+        }
+        .container {
+            max-width: 700px;
+            margin: auto;
+            background: #ffffff;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+        }
+        h1 {
+            text-align: center;
+            margin-top: 0;
+        }
+        #searchInput {
+            width: 100%;
+            padding: 10px 0px;
+            font-size: 16px;
+            border: 1px solid #ccc;
+            border-radius: 6px;
+            margin-bottom: 12px;
+        }
+        .tags-filter {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 16px;
+        }
+        .tag {
+            padding: 6px 10px;
+            font-size: 14px;
+            border-radius: 16px;
+            background: #e9ecf1;
+            cursor: pointer;
+            user-select: none;
+        }
+        .tag.active {
+            background: #4f46e5;
+            color: #fff;
+        }
+        ul {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+        }
+        li {
+            padding: 12px;
+            border-bottom: 1px solid #eee;
+        }
+        li:last-child {
+            border-bottom: none;
+        }
+        .item-tags {
+            margin-top: 6px;
+        }
+        .item-tag {
+            display: inline-block;
+            font-size: 12px;
+            padding: 3px 8px;
+            margin-right: 6px;
+            border-radius: 12px;
+            background: #f0f1f5;
+            color: #555;
+        }
+        .no-results {
+            text-align: center;
+            color: #777;
+            padding: 12px;
+            display: none;
+        }
+        .item-link {
+            text-decoration: none;
+            color: inherit;
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>Recipes</h1>
+
+    <input
+            type="text"
+            id="searchInput"
+            placeholder="Search recipes..."
+    />
+
+    <div class="tags-filter" id="tagFilters">
+        {{range .Tags}}
+        <span class="tag" data-tag="{{.}}">{{.}}</span>
+        {{end}}
+    </div>
+
+    <ul id="itemList">
+        {{range .Items}}
+        <li data-tags="{{join .Tags " "}}">
+            <a class="item-link" href="{{.Link}}">
+                <div>
+                    {{.Name}}
+                    <div class="item-tags">
+                        {{range .Tags}}
+                        <span class="item-tag">{{. | title }}</span>
+                        {{end}}
+                    </div>
+                </div>
+            </a>
+        </li>
+        {{end}}
+    </ul>
+
+    <div id="noResults" class="no-results">
+        No matching items
+    </div>
+</div>
+
+<script>
+    const searchInput = document.getElementById("searchInput");
+    const tagElements = document.querySelectorAll(".tag");
+    const items = document.querySelectorAll("#itemList li");
+    const noResults = document.getElementById("noResults");
+
+    let activeTags = new Set();
+
+    searchInput.addEventListener("input", filterItems);
+
+    tagElements.forEach(tag => {
+        tag.addEventListener("click", () => {
+            const tagValue = tag.dataset.tag;
+
+            if (activeTags.has(tagValue)) {
+                activeTags.delete(tagValue);
+                tag.classList.remove("active");
+            } else {
+                activeTags.add(tagValue);
+                tag.classList.add("active");
+            }
+
+            filterItems();
+        });
+    });
+
+    function filterItems() {
+        const searchText = searchInput.value.toLowerCase();
+        let visibleCount = 0;
+
+        items.forEach(item => {
+            const itemText = item.textContent.toLowerCase();
+            const itemTags = item.dataset.tags.split(" ");
+
+            const matchesText = itemText.includes(searchText);
+            const matchesTags =
+                activeTags.size === 0 ||
+                [...activeTags].every(tag => itemTags.includes(tag));
+
+            if (matchesText && matchesTags) {
+                item.style.display = "";
+                visibleCount++;
+            } else {
+                item.style.display = "none";
+            }
+        });
+
+        noResults.style.display = visibleCount === 0 ? "block" : "none";
+    }
+</script>
+</body>
+</html>

@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <title>{{ .Title | title }}</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <style>
+        body {
+            font-family: Arial, Helvetica, sans-serif;
+            background: #f5f6f8;
+            margin: 0;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 800px;
+            margin: auto;
+            background: #fff;
+            padding: 28px;
+            border-radius: 10px;
+            box-shadow: 0 6px 18px rgba(0,0,0,0.08);
+        }
+
+        h1 {
+            text-align: center;
+            margin-top: 0;
+        }
+
+        h2 {
+            margin-top: 30px;
+        }
+
+        h3 {
+            margin-bottom: 10px;
+            color: #374151;
+        }
+
+        .controls {
+            display: flex;
+            justify-content: center;
+            gap: 12px;
+            margin-bottom: 25px;
+            flex-wrap: wrap;
+        }
+
+        .controls button {
+            padding: 6px 12px;
+            font-size: 16px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            background: #4f46e5;
+            color: white;
+        }
+
+        .controls {
+            display: flex;
+            justify-content: center;
+            gap: 12px;
+            margin-bottom: 25px;
+            flex-wrap: wrap;
+        }
+
+        .pdf-controls button {
+            padding: 6px 12px;
+            font-size: 16px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            background: #4f46e5;
+            color: white;
+        }
+
+        ul {
+            list-style: none;
+            padding-left: 0;
+        }
+
+        li {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 8px;
+            padding: 6px 8px;
+            border-radius: 6px;
+        }
+
+        li:hover {
+            background: #f0f1f5;
+        }
+
+        .quantity-label {
+            min-width: 60px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+
+        input.quantity-input {
+            width: 60px;
+            padding: 4px 6px;
+            font-weight: bold;
+        }
+
+        .unit {
+            min-width: 40px;
+            color: #555;
+        }
+
+        .ingredient-name {
+            flex: 1;
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>{{ .Title | title }}</h1>
+
+    <div class="controls">
+        <button onclick="changeServings(-1)">−</button>
+        <span>Servings: <strong id="servingsCount">4</strong></span>
+        <button onclick="changeServings(1)">+</button>
+    </div>
+    <div class="pdf-controls">
+        <button onclick="generatePDF()">Download PDF</button>
+    </div>
+
+    <h2>Ingredients</h2>
+    {{- if eq .Ingredients.Kind 0 }} <!-- KindGroup -->
+    {{- range .Ingredients.Group }}
+    <div class="component-ingredients" data-component="{{.Key | title }}">
+        <h3>{{ .Key | title }}</h3>
+        <ul class="ingredients">
+            {{- range .Value }}
+            <li data-base="{{ .Quantity }}" data-unit="{{ .Unit }}" data-name="{{ .Name }}">
+                <span class="quantity-label"></span>
+                <span class="unit">{{ .Unit }}</span>
+                <span class="ingredient-name">{{ .Name }}</span>
+            </li>
+            {{- end }}
+        </ul>
+    </div>
+    {{- end }}
+    {{- else if eq .Ingredients.Kind 1 }} <!-- KindFlat -->
+    <ul class="ingredients">
+        {{- range .Ingredients.Flat }}
+        <li data-base="{{ .Quantity }}" data-unit="{{ .Unit }}" data-name="{{ .Name }}">
+            <span class="quantity-label"></span>
+            <span class="unit">{{ .Unit }}</span>
+            <span class="ingredient-name">{{ .Name }}</span>
+         </li>
+
+        {{- end }}
+    </ul>
+    {{- end }}
+
+    <h2>Instructions</h2>
+    {{- if eq .Instructions.Kind 0 }} <!-- KindGroup -->
+        {{- range .Instructions.Group }}
+        <div class="component-instructions" data-component="{{.Key | title }}">
+            <h3>{{ .Key | title }}</h3>
+            <ol class="instructions">
+                {{- range .Value }}
+                <li>{{ . }}</li>
+                {{- end }}
+            </ol>
+        </div>
+        {{- end }}
+    {{- else if eq .Instructions.Kind 1 }} <!-- KindFlat -->
+    <ul class="instructions">
+        {{- range .Instructions.Flat }}
+        <li>{{ . }}</li>
+        {{- end }}
+    </ul>
+    {{- end }}
+</div>
+
+<!-- jsPDF -->
+<script src="vendor/jspdf.umd.min.js"></script>
+
+<script>
+    const { jsPDF } = window.jspdf;
+
+    const baseServings = 4;
+    let currentServings = baseServings;
+    let scaleFactor = 1;
+
+    const servingsCount = document.getElementById("servingsCount");
+
+    {{- if eq .Ingredients.Kind 0 }} <!-- KindGroup -->
+    const components = document.querySelectorAll(".component-ingredients");
+    {{- else if eq .Ingredients.Kind 1 }} <!-- KindFlat -->
+    const flatIngredients = document.querySelectorAll(".ingredients");
+    {{- end }}
+
+    function format(value) {
+        return Number.isInteger(value) ? value : value.toFixed(1);
+    }
+
+    function updateAll() {
+        {{- if eq .Ingredients.Kind 0 }} <!-- KindGroup -->
+        components.forEach(component => {
+            component.querySelectorAll("li").forEach(item => {
+                const base = parseFloat(item.dataset.base);
+                const label = item.querySelector(".quantity-label");
+                if (!label) return;
+                label.textContent = format(base * scaleFactor);
+            });
+        });
+        {{- else if eq .Ingredients.Kind 1 }} <!-- KindFlat -->
+        flatIngredients.forEach(ingredient => {
+            ingredient.querySelectorAll("li").forEach(item => {
+                const base = parseFloat(item.dataset.base);
+                const label = item.querySelector(".quantity-label");
+                if (!label) return;
+                label.textContent = format(base * scaleFactor);
+            });
+        });
+        {{- end }}
+    }
+
+    function changeServings(delta) {
+        currentServings = Math.max(1, currentServings + delta);
+        scaleFactor = currentServings / baseServings;
+        servingsCount.textContent = currentServings;
+        updateAll();
+    }
+
+    function makeEditable(label, item) {
+        label.addEventListener("click", () => {
+            const base = parseFloat(item.dataset.base);
+            const input = document.createElement("input");
+            input.type = "number";
+            input.step = "any";
+            input.value = format(base * scaleFactor);
+            input.className = "quantity-input";
+
+            label.replaceWith(input);
+            input.focus();
+
+            function commit() {
+                const newAmount = parseFloat(input.value);
+                if (!isNaN(newAmount) && base > 0) {
+                    scaleFactor = newAmount / base;
+                    currentServings = Math.round(baseServings * scaleFactor);
+                    servingsCount.textContent = currentServings;
+                    updateAll();
+                }
+
+                const newLabel = document.createElement("span");
+                newLabel.className = "quantity-label";
+                newLabel.textContent = format(base * scaleFactor);
+                input.replaceWith(newLabel);
+                makeEditable(newLabel, item);
+            }
+
+            input.addEventListener("blur", commit);
+            input.addEventListener("keydown", e => e.key === "Enter" && commit());
+        });
+    }
+
+    {{- if eq .Ingredients.Kind 0 }} <!-- KindGroup -->
+    components.forEach(component => {
+        component.querySelectorAll(".quantity-label").forEach(label => {
+            makeEditable(label, label.closest("li"));
+        });
+    });
+    {{- else if eq .Ingredients.Kind 1 }} <!-- KindFlat -->
+    flatIngredients.forEach(ingredient => {
+        ingredient.querySelectorAll(".quantity-label").forEach(label => {
+            makeEditable(label, label.closest("li"));
+        });
+    });
+    {{- end }}
+
+    updateAll();
+
+    function generatePDF() {
+        const doc = new jsPDF();
+        const margin = 15;
+        const pageHeight = doc.internal.pageSize.height;
+        let y = margin;
+
+        doc.setFontSize(18);
+        doc.text("{{.Title | title }}", 105, y, { align: "center" });
+        y += 10;
+
+        doc.setFontSize(12);
+        doc.text(`Servings: ${currentServings}`, 20, y);
+        y += 8;
+
+        doc.setFontSize(14);
+        doc.text("Ingredients:", 20, y);
+        y += 8;
+
+        {{- if eq .Ingredients.Kind 0 }} <!-- KindGroup -->
+        components.forEach(component => {
+            const title = component.querySelector("h3").textContent;
+            doc.setFontSize(12);
+            doc.text(title, 20, y);
+            y += 8;
+
+            doc.setFontSize(10);
+            component.querySelectorAll("li").forEach(item => {
+                const quantity = format(parseFloat(item.dataset.base) * scaleFactor);
+                doc.text(
+                    `- ${quantity} ${item.dataset.unit} ${item.dataset.name}`,
+                    25,
+                    y
+                );
+                y += 6;
+            });
+            y += 6;
+        });
+        {{- else if eq .Ingredients.Kind 1 }} <!-- KindFlat -->
+        flatIngredients.forEach(ingredient => {
+            doc.setFontSize(10);
+            ingredient.querySelectorAll("li").forEach(item => {
+                const quantity = format(parseFloat(item.dataset.base) * scaleFactor);
+                doc.text(
+                    `- ${quantity} ${item.dataset.unit} ${item.dataset.name}`,
+                    25,
+                    y
+                );
+                y += 6;
+            });
+        });
+        {{- end }}
+
+
+        doc.setFontSize(14);
+        doc.text("Instructions:", 20, y);
+        y += 8;
+
+        {{- if eq .Ingredients.Kind 0 }} <!-- KindGroup -->
+        const instructions = document.querySelectorAll(".component-instructions");
+        instructions.forEach(component => {
+            const title = component.querySelector("h3").textContent;
+            doc.setFontSize(12);
+            doc.text(title, 20, y);
+            y += 8;
+
+            doc.setFontSize(10);
+            component.querySelectorAll("li").forEach((li, i) => {
+                line = `${i + 1}. ${li.textContent}`
+                const lines = doc.splitTextToSize(line, 180);
+                const lineHeight = doc.getLineHeight() / doc.internal.scaleFactor;
+                const requiredHeight = lines.length * lineHeight;
+
+                // Check if we need a new page
+                if (y + requiredHeight > pageHeight - margin) {
+                    doc.addPage();
+                    y = margin;
+                }
+
+                doc.text(lines, 25, y);
+                y += lines.length * lineHeight;
+                y += 6;
+            });
+        });
+        {{- else if eq .Ingredients.Kind 1 }} <!-- KindFlat -->
+        const instructions = document.querySelectorAll(".instructions li");
+        instructions.forEach((li, i) => {
+            doc.setFontSize(10);
+            line = `${i + 1}. ${li.textContent}`
+            const lines = doc.splitTextToSize(line, 180);
+            const lineHeight = doc.getLineHeight() / doc.internal.scaleFactor;
+            const requiredHeight = lines.length * lineHeight;
+
+            // Check if we need a new page
+            if (y + requiredHeight > pageHeight - margin) {
+                doc.addPage();
+                y = margin;
+            }
+
+            doc.text(lines, 25, y);
+            y += lines.length * lineHeight;
+            y += 6;
+        });
+        {{- end }}
+
+
+
+        doc.save("recipe.pdf");
+    }
+</script>
+</body>
+</html>
