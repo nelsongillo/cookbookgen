@@ -1,10 +1,11 @@
 package main
 
 import (
-	_ "embed"
+	"embed"
 	"fmt"
 	"html/template"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -17,11 +18,14 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-//go:embed template/recipe.html.template
+//go:embed template/recipe.html.tmpl
 var recipeTemplate string
 
-//go:embed template/index.html.template
+//go:embed template/index.html.tmpl
 var indexTemplate string
+
+//go:embed template/vendor/*
+var vendor embed.FS
 
 var (
 	app = kingpin.New("cookbookgen", "A tool for generating a static HTML Recipe cookbook from YAML files.")
@@ -206,9 +210,9 @@ func (g *Generator) generate(recipes []Recipe, outputDir string) error {
 	}
 
 	// Copy vendor assets to output directory
-	vendorSrc := filepath.Join(TemplateDir, VendorDir)
-	vendorDst := filepath.Join(outputDir, VendorDir)
-	return copyDir(vendorSrc, vendorDst)
+	root := filepath.Join(TemplateDir, VendorDir)
+	dst := filepath.Join(outputDir, VendorDir)
+	return copyEmbedFS(vendor, root, dst)
 }
 
 func (g *Generator) recipe(recipe Recipe, base string) error {
@@ -225,7 +229,7 @@ func (g *Generator) recipe(recipe Recipe, base string) error {
 	if err != nil {
 		return err
 	}
-	defer closeFile(o)
+	defer closer(o)
 
 	err = g.tmplRecipe.Execute(o, recipe)
 	if err != nil {
@@ -251,7 +255,7 @@ func (g *Generator) index(outputDir string) error {
 	if err != nil {
 		return err
 	}
-	defer closeFile(o)
+	defer closer(o)
 
 	// construct Recipe list for template
 	list := RecipeList{
@@ -266,77 +270,97 @@ func parseRecipes(directory string) ([]Recipe, error) {
 	var recipes []Recipe
 
 	directory = filepath.Clean(directory)
-	// Walk through the directory and try parsing YAML recipes
-	err := filepath.Walk(directory, func(path string, info os.FileInfo, err error) error {
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, entry := range entries {
+		info, err := entry.Info()
 		if err != nil {
-			return err
+			fmt.Printf("Error reading %s: %s\n", entry.Name(), err)
+			continue
 		}
 		if !isRecipeFile(info) {
-			return nil
+			continue
 		}
 
+		path := filepath.Join(directory, entry.Name())
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return err
+			fmt.Printf("Error reading %s: %s\n", entry.Name(), err)
+			continue
 		}
 
 		var recipe Recipe
 		if err := yaml.Unmarshal(data, &recipe); err != nil {
-			return err
+			fmt.Printf("Error parsing %s: %s\n", entry.Name(), err)
+			continue
 		}
 
 		recipes = append(recipes, recipe)
-		return nil
-	})
+	}
 
-	return recipes, err
+	return recipes, nil
 }
 
 /***********************************************************************************************************************
 * Helper Functions
 ************************************************************************************************************************/
 
-// copyDir copies the contents of src to dst.
-func copyDir(src, dst string) error {
-	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+// copyEmbedFS copies all files and directories from srcFS (rooted at srcDir) to dstDir.
+func copyEmbedFS(src embed.FS, root, dst string) error {
+	// Walk through the embedded files
+	return fs.WalkDir(src, root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 
-		relPath, err := filepath.Rel(src, path)
+		// skip directories
+		if d.IsDir() {
+			return nil
+		}
+
+		// convert to relative path
+		relPath, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
+		dstPath := filepath.Join(dst, relPath)
 
-		targetPath := filepath.Join(dst, relPath)
-		if info.IsDir() {
-			return os.MkdirAll(targetPath, info.Mode())
+		// ensure parent directory exists
+		if err := os.MkdirAll(filepath.Dir(dstPath), os.ModePerm); err != nil {
+			return err
 		}
 
-		// Copy file
-		in, err := os.Open(path)
+		// open source file
+		in, err := src.Open(path)
 		if err != nil {
 			return err
 		}
-		defer closeFile(in)
+		defer closer(in)
 
-		out, err := os.Create(targetPath)
+		// create destination
+		out, err := os.Create(dstPath)
 		if err != nil {
 			return err
 		}
-		defer closeFile(out)
+		defer closer(out)
 
+		// copy content
 		if _, err := io.Copy(out, in); err != nil {
 			return err
 		}
 
-		return os.Chmod(targetPath, info.Mode())
+		return nil
 	})
 }
 
-// closeFile closes the given file and logs a fatal error if it fails.
-func closeFile(o *os.File) {
-	checkErr(o.Close(), "Closing file failed")
+// closer closes the given file and logs a fatal error if it fails.
+func closer(o io.Closer) {
+	if err := o.Close(); err != nil {
+		fmt.Printf("Error closing: %s\n", err)
+	}
 }
 
 // isRecipeFile checks whether the given file info corresponds to a Recipe YAML file
